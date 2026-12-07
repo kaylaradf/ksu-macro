@@ -1,0 +1,2 @@
+#!/system/bin/sh
+exec /data/adb/modules/ksu_macro/bin/ksumacro "$@"

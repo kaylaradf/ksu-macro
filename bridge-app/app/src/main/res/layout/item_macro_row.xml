@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginBottom="10dp"
+    android:background="@drawable/bg_card"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:padding="13dp">
+
+    <ImageView
+        android:id="@+id/rowIcon"
+        android:layout_width="44dp"
+        android:layout_height="44dp"
+        android:background="@drawable/bg_btn_primary"
+        android:contentDescription="@string/app_name"
+        android:padding="10dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_m_bolt" />
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="12dp"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/rowName"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="Macro Name"
+            android:textColor="#E2E2E9"
+            android:textSize="14.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/rowMeta"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:text="6 step • Pop-up"
+            android:textColor="#C4C6D0"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <ImageButton
+        android:id="@+id/rowBtnRun"
+        android:layout_width="38dp"
+        android:layout_height="38dp"
+        android:layout_marginEnd="6dp"
+        android:background="@drawable/bg_btn_primary"
+        android:contentDescription="Run"
+        android:padding="9dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_play"
+        android:tint="#002E69" />
+
+    <ImageButton
+        android:id="@+id/rowBtnPin"
+        android:layout_width="38dp"
+        android:layout_height="38dp"
+        android:background="@drawable/bg_btn"
+        android:contentDescription="Pin Shortcut"
+        android:padding="9dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_pin"
+        android:tint="#E2E2E9" />
+</LinearLayout>

@@ -1,0 +1,531 @@
+#!/system/bin/sh
+# KSU Macro Root Execution Engine
+# Portable POSIX sh (compatible with Android Toybox, BusyBox ash, and Linux sh)
+
+set -u
+
+export PATH="/data/adb/ksu/bin:/data/adb/ap/bin:/data/adb/magisk:/system/bin:/system/xbin:/vendor/bin:${PATH:-/usr/bin:/bin}"
+
+DATA_DIR="${KSU_MACRO_DATA_DIR:-/data/adb/ksu_macros}"
+MOD_DIR="${KSU_MACRO_MOD_DIR:-/data/adb/modules/ksu_macro}"
+BRIDGE_PKG="com.ksumacro.bridge"
+
+MACROS_DIR="$DATA_DIR/macros"
+SCRIPTS_DIR="$DATA_DIR/scripts"
+LOGS_DIR="$DATA_DIR/logs"
+CONFIG_FILE="$DATA_DIR/config.env"
+
+ensure_dirs() {
+    mkdir -p "$MACROS_DIR" "$SCRIPTS_DIR" "$LOGS_DIR"
+    if [ ! -f "$CONFIG_FILE" ]; then
+        cat > "$CONFIG_FILE" << 'EOF'
+MAX_LOGS=30
+DEFAULT_EXEC_MODE=popup
+EOF
+    fi
+}
+
+load_config() {
+    MAX_LOGS=30
+    DEFAULT_EXEC_MODE=popup
+    if [ -f "$CONFIG_FILE" ]; then
+        # shellcheck disable=SC1090
+        . "$CONFIG_FILE" 2>/dev/null || true
+    fi
+}
+
+validate_id() {
+    case "${1:-}" in
+        ""|*[![:alnum:]_-]*)
+            echo "ERROR: Invalid macro id: '${1:-}'" >&2
+            return 1
+            ;;
+        *)
+            return 0
+            ;;
+    esac
+}
+
+validate_rel_path() {
+    # Allow only macros/<name>, scripts/<name>, logs/<name>, config.env without traversal
+    case "${1:-}" in
+        ""|*..*|/*|*\\*)
+            echo "ERROR: Invalid relative path: '${1:-}'" >&2
+            return 1
+            ;;
+        macros/*|scripts/*|logs/*|config.env)
+            return 0
+            ;;
+        *)
+            echo "ERROR: Disallowed path: '${1:-}'" >&2
+            return 1
+            ;;
+    esac
+}
+
+now_ms() {
+    _t=$(date +%s%3N 2>/dev/null || echo "")
+    case "$_t" in
+        *[!0-9]*|"")
+            echo "$(date +%s)000"
+            ;;
+        *)
+            echo "$_t"
+            ;;
+    esac
+}
+
+meta_get() {
+    _file="$1"
+    _key="$2"
+    _default="${3:-}"
+    if [ ! -f "$_file" ]; then
+        printf '%s' "$_default"
+        return 0
+    fi
+    _val=$(awk -F= -v k="$_key" '$1==k { sub(/^[^=]*=/, ""); print; exit }' "$_file" 2>/dev/null || true)
+    if [ -n "$_val" ]; then
+        printf '%s' "$_val"
+    else
+        printf '%s' "$_default"
+    fi
+}
+
+b64_decode() {
+    if command -v base64 >/dev/null 2>&1; then
+        base64 -d 2>/dev/null || busybox base64 -d
+    elif command -v busybox >/dev/null 2>&1; then
+        busybox base64 -d
+    else
+        echo "ERROR: base64 utility not found" >&2
+        return 1
+    fi
+}
+
+b64_encode() {
+    if command -v base64 >/dev/null 2>&1; then
+        base64 2>/dev/null | tr -d '\r\n'
+    elif command -v busybox >/dev/null 2>&1; then
+        busybox base64 | tr -d '\r\n'
+    else
+        echo "ERROR: base64 utility not found" >&2
+        return 1
+    fi
+}
+
+prune_logs() {
+    load_config
+    _max="${MAX_LOGS:-30}"
+    case "$_max" in
+        ""|*[!0-9]*) _max=30 ;;
+    esac
+    _count=0
+    for _f in $(ls -1t "$LOGS_DIR"/*.log 2>/dev/null || true); do
+        _count=$((_count + 1))
+        if [ "$_count" -gt "$_max" ]; then
+            rm -f "$_f"
+        fi
+    done
+}
+
+cmd_list() {
+    ensure_dirs
+    for _meta in "$MACROS_DIR"/*.meta; do
+        [ -f "$_meta" ] || continue
+        _base=$(basename "$_meta" .meta)
+        _name=$(meta_get "$_meta" "NAME" "$_base")
+        _mode=$(meta_get "$_meta" "EXEC_MODE" "popup")
+        _icon=$(meta_get "$_meta" "ICON" "bolt")
+        _color=$(meta_get "$_meta" "COLOR" "#3B6FD8")
+        _steps=$(meta_get "$_meta" "STEP_COUNT" "0")
+        _boot=$(meta_get "$_meta" "RUN_ON_BOOT" "0")
+        _last_meta="$LOGS_DIR/last_${_base}.meta"
+        _last_status=$(meta_get "$_last_meta" "STATUS" "never")
+        _last_time=$(meta_get "$_last_meta" "TIMESTAMP" "0")
+        _last_dur=$(meta_get "$_last_meta" "DURATION_MS" "0")
+        _last_log=$(meta_get "$_last_meta" "LOG_FILE" "")
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+            "$_base" "$_name" "$_mode" "$_icon" "$_color" "$_steps" "$_boot" \
+            "$_last_status" "$_last_time" "$_last_dur" "$_last_log"
+    done
+}
+
+cmd_get_meta() {
+    _id="${1:-}"
+    validate_id "$_id" || return 1
+    _meta="$MACROS_DIR/${_id}.meta"
+    if [ ! -f "$_meta" ]; then
+        echo "ERROR: Macro '$_id' not found" >&2
+        return 1
+    fi
+    cat "$_meta"
+}
+
+cmd_run() {
+    ensure_dirs
+    load_config
+
+    _id="${1:-}"
+    validate_id "$_id" || return 1
+    shift
+
+    _stream=0
+    _source="cli"
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --stream) _stream=1 ;;
+            --source)
+                shift
+                _source="${1:-cli}"
+                ;;
+        esac
+        shift || true
+    done
+
+    _script="$SCRIPTS_DIR/${_id}.sh"
+    _meta="$MACROS_DIR/${_id}.meta"
+
+    if [ ! -f "$_script" ]; then
+        echo "ERROR: Compiled script not found for macro '$_id'" >&2
+        return 1
+    fi
+
+    _name=$(meta_get "$_meta" "NAME" "$_id")
+    _ts=$(date +%Y%m%d_%H%M%S)
+    _epoch=$(date +%s)
+    _log_name="${_ts}_${_id}.log"
+    _log_file="$LOGS_DIR/$_log_name"
+
+    _start_ms=$(now_ms)
+
+    {
+        echo "=== KSU Macro Execution Log ==="
+        echo "Macro: $_name ($_id)"
+        echo "Source: $_source"
+        echo "Started: $(date '+%Y-%m-%d %H:%M:%S')"
+        echo "==============================="
+    } > "$_log_file"
+
+    export KSU_MACRO_STREAM="$_stream"
+    export KSU_MACRO_LOG_FILE="$_log_file"
+    export KSU_MACRO_ID="$_id"
+    export KSU_MACRO_NAME="$_name"
+    export KSU_MACRO_SOURCE="$_source"
+
+    chmod 700 "$_script" 2>/dev/null || true
+
+    # Execute the compiled macro script
+    sh "$_script"
+    _rc=$?
+
+    _end_ms=$(now_ms)
+    _dur_ms=$((_end_ms - _start_ms))
+    [ "$_dur_ms" -lt 0 ] && _dur_ms=0
+
+    _status="ok"
+    [ "$_rc" -ne 0 ] && _status="fail"
+
+    {
+        echo "==============================="
+        echo "Finished: $(date '+%Y-%m-%d %H:%M:%S')"
+        echo "Exit Code: $_rc (${_dur_ms}ms)"
+    } >> "$_log_file"
+
+    cat > "$LOGS_DIR/last_${_id}.meta" << EOF
+STATUS=$_status
+EXIT_CODE=$_rc
+TIMESTAMP=$_epoch
+DURATION_MS=$_dur_ms
+LOG_FILE=$_log_name
+SOURCE=$_source
+EOF
+
+    if [ "$_stream" -eq 1 ]; then
+        printf '@@DONE %s %s %s\n' "$_rc" "$_dur_ms" "$_log_name"
+    fi
+
+    prune_logs
+    return "$_rc"
+}
+
+cmd_delete() {
+    ensure_dirs
+    _id="${1:-}"
+    validate_id "$_id" || return 1
+    rm -f "$MACROS_DIR/${_id}.json" \
+          "$MACROS_DIR/${_id}.meta" \
+          "$SCRIPTS_DIR/${_id}.sh" \
+          "$LOGS_DIR/last_${_id}.meta"
+    echo "OK"
+}
+
+cmd_write_b64() {
+    ensure_dirs
+    _rel="${1:-}"
+    _mode="${2:-write}"
+    _payload="${3:-}"
+    validate_rel_path "$_rel" || return 1
+    _target="$DATA_DIR/$_rel"
+    mkdir -p "$(dirname "$_target")"
+
+    if [ "$_mode" = "append" ]; then
+        printf '%s' "$_payload" | b64_decode >> "$_target"
+    else
+        printf '%s' "$_payload" | b64_decode > "$_target"
+    fi
+
+    case "$_rel" in
+        scripts/*.sh)
+            chmod 700 "$_target" 2>/dev/null || true
+            ;;
+    esac
+    echo "OK"
+}
+
+cmd_read_b64() {
+    ensure_dirs
+    _rel="${1:-}"
+    validate_rel_path "$_rel" || return 1
+    _target="$DATA_DIR/$_rel"
+    if [ ! -f "$_target" ]; then
+        echo "ERROR: Not found" >&2
+        return 1
+    fi
+    b64_encode < "$_target"
+}
+
+cmd_logs() {
+    ensure_dirs
+    _sub="${1:-list}"
+    shift || true
+    case "$_sub" in
+        list)
+            for _f in $(ls -1t "$LOGS_DIR"/*.log 2>/dev/null || true); do
+                [ -f "$_f" ] || continue
+                _bn=$(basename "$_f")
+                _sz=$(wc -c < "$_f" 2>/dev/null | tr -d ' ')
+                _rc=$(awk -F': ' '/^Exit Code:/ { split($2, a, " "); print a[1]; exit }' "$_f" 2>/dev/null || true)
+                _macro=$(awk -F': ' '/^Macro:/ { print $2; exit }' "$_f" 2>/dev/null || true)
+                _src=$(awk -F': ' '/^Source:/ { print $2; exit }' "$_f" 2>/dev/null || true)
+                _started=$(awk -F': ' '/^Started:/ { print $2; exit }' "$_f" 2>/dev/null || true)
+                printf '%s\t%s\t%s\t%s\t%s\t%s\n' \
+                    "$_bn" "${_macro:-$_bn}" "${_rc:-?}" "${_src:-cli}" "${_started:-}" "${_sz:-0}"
+            done
+            ;;
+        read)
+            _fn="${1:-}"
+            case "$_fn" in
+                ""|*/*|*..*|*[![:alnum:]._-]*)
+                    echo "ERROR: Invalid log filename" >&2
+                    return 1
+                    ;;
+            esac
+            if [ ! -f "$LOGS_DIR/$_fn" ]; then
+                echo "ERROR: Log not found" >&2
+                return 1
+            fi
+            cat "$LOGS_DIR/$_fn"
+            ;;
+        clear)
+            rm -f "$LOGS_DIR"/*.log
+            echo "OK"
+            ;;
+        *)
+            echo "ERROR: Unknown logs subcommand: $_sub" >&2
+            return 1
+            ;;
+    esac
+}
+
+cmd_pin() {
+    _id="${1:-}"
+    validate_id "$_id" || return 1
+    _meta="$MACROS_DIR/${_id}.meta"
+    if [ ! -f "$_meta" ]; then
+        echo "ERROR: Macro '$_id' not found" >&2
+        return 1
+    fi
+    _name=$(meta_get "$_meta" "NAME" "$_id")
+    _icon=$(meta_get "$_meta" "ICON" "bolt")
+    _color=$(meta_get "$_meta" "COLOR" "#3B6FD8")
+    _mode=$(meta_get "$_meta" "EXEC_MODE" "popup")
+
+    if ! pm path "$BRIDGE_PKG" >/dev/null 2>&1; then
+        echo "ERROR: Bridge APK ($BRIDGE_PKG) is not installed" >&2
+        return 2
+    fi
+
+    am start --user 0 \
+        -n "${BRIDGE_PKG}/.PinShortcutActivity" \
+        --es macro_id "$_id" \
+        --es macro_name "$_name" \
+        --es icon_glyph "$_icon" \
+        --es icon_color "$_color" \
+        --es exec_mode "$_mode"
+}
+
+cmd_grant_bridge() {
+    if ! pm path "$BRIDGE_PKG" >/dev/null 2>&1; then
+        echo "ERROR: Bridge APK ($BRIDGE_PKG) is not installed" >&2
+        return 1
+    fi
+
+    pm grant --user 0 "$BRIDGE_PKG" android.permission.POST_NOTIFICATIONS 2>/dev/null || true
+    # HyperOS / MIUI Home screen shortcuts permission
+    appops set --user 0 "$BRIDGE_PKG" 10017 allow 2>/dev/null || true
+    # HyperOS / MIUI Background pop-up window & display over apps
+    appops set --user 0 "$BRIDGE_PKG" 10021 allow 2>/dev/null || true
+    appops set --user 0 --uid "$BRIDGE_PKG" SYSTEM_ALERT_WINDOW allow 2>/dev/null || appops set --uid "$BRIDGE_PKG" SYSTEM_ALERT_WINDOW allow 2>/dev/null || true
+    appops write-settings 2>/dev/null || true
+    # Exempt from Doze/App Standby so Foreground Service is not killed mid-macro
+    dumpsys deviceidle whitelist +"$BRIDGE_PKG" >/dev/null 2>&1 || true
+    echo "OK"
+}
+
+cmd_install_bridge() {
+    _apk="$MOD_DIR/apk/ksu-macro-bridge.apk"
+    if [ ! -f "$_apk" ]; then
+        echo "ERROR: Bundled Bridge APK not found at $_apk" >&2
+        return 1
+    fi
+    cp "$_apk" /data/local/tmp/ksu-macro-bridge.apk
+    chmod 644 /data/local/tmp/ksu-macro-bridge.apk
+    pm install -r -g /data/local/tmp/ksu-macro-bridge.apk
+    _rc=$?
+    rm -f /data/local/tmp/ksu-macro-bridge.apk
+    if [ "$_rc" -eq 0 ]; then
+        cmd_grant_bridge >/dev/null 2>&1 || true
+    fi
+    return "$_rc"
+}
+
+cmd_status() {
+    ensure_dirs
+    load_config
+    _mcount=0
+    for _m in "$MACROS_DIR"/*.meta; do
+        [ -f "$_m" ] && _mcount=$((_mcount + 1))
+    done
+
+    _bridge_installed=0
+    _bridge_ver=""
+    _hyperos_shortcut="unknown"
+    _notif_perm="unknown"
+    if command -v pm >/dev/null 2>&1 && pm path "$BRIDGE_PKG" >/dev/null 2>&1; then
+        _bridge_installed=1
+        _bridge_ver=$(dumpsys package "$BRIDGE_PKG" 2>/dev/null | awk -F= '/versionName=/{print $2; exit}' | tr -d '\r')
+        _hyperos_shortcut=$(appops get "$BRIDGE_PKG" 10017 2>/dev/null | grep -oE 'allow|ignore|deny|default' | head -n 1 || true)
+        [ -z "$_hyperos_shortcut" ] && _hyperos_shortcut="default"
+        if dumpsys package "$BRIDGE_PKG" 2>/dev/null | grep -q 'android.permission.POST_NOTIFICATIONS: granted=true'; then
+            _notif_perm="granted"
+        else
+            _notif_perm="denied"
+        fi
+    fi
+
+    _apk_bundled=0
+    [ -f "$MOD_DIR/apk/ksu-macro-bridge.apk" ] && _apk_bundled=1
+
+    cat << EOF
+DATA_DIR=$DATA_DIR
+MOD_DIR=$MOD_DIR
+MACRO_COUNT=$_mcount
+MAX_LOGS=${MAX_LOGS:-30}
+DEFAULT_EXEC_MODE=${DEFAULT_EXEC_MODE:-popup}
+BRIDGE_INSTALLED=$_bridge_installed
+BRIDGE_VERSION=${_bridge_ver:-none}
+BRIDGE_APK_BUNDLED=$_apk_bundled
+HYPEROS_SHORTCUT_PERM=$_hyperos_shortcut
+NOTIF_PERM=$_notif_perm
+EOF
+}
+
+cmd_list_apps() {
+    if ! command -v pm >/dev/null 2>&1; then
+        return 0
+    fi
+    # List 3rd-party packages first, then enabled system packages, sorted cleanly
+    pm list packages -3 2>/dev/null | sed 's/^package://' | sort -u | while IFS= read -r _p; do
+        [ -n "$_p" ] && printf '%s\tuser\n' "$_p"
+    done
+    pm list packages -s 2>/dev/null | sed 's/^package://' | sort -u | while IFS= read -r _p; do
+        [ -n "$_p" ] && printf '%s\tsystem\n' "$_p"
+    done
+}
+
+cmd_list_apks() {
+    _dir="${1:-/storage/emulated/0/Download}"
+    if [ ! -d "$_dir" ]; then
+        return 0
+    fi
+    find "$_dir" -maxdepth 2 -type f -name '*.apk' 2>/dev/null | sort
+}
+
+cmd_run_boot() {
+    ensure_dirs
+    for _meta in "$MACROS_DIR"/*.meta; do
+        [ -f "$_meta" ] || continue
+        _boot=$(meta_get "$_meta" "RUN_ON_BOOT" "0")
+        if [ "$_boot" = "1" ]; then
+            _id=$(basename "$_meta" .meta)
+            cmd_run "$_id" --source boot >/dev/null 2>&1 || true
+        fi
+    done
+}
+
+cmd_open_bridge() {
+    if ! pm path "$BRIDGE_PKG" >/dev/null 2>&1; then
+        echo "ERROR: Bridge APK not installed" >&2
+        return 1
+    fi
+    am start --user 0 -n "${BRIDGE_PKG}/.MainActivity"
+}
+
+cmd_usage() {
+    cat << 'EOF'
+Usage: ksumacro <command> [args...]
+Commands:
+  list                                List macros (TSV)
+  get-meta <id>                       Print macro .meta file
+  run <id> [--stream] [--source SRC]  Execute macro script
+  delete <id>                         Delete macro files
+  pin <id>                            Request Home Screen shortcut via Bridge APK
+  logs [list|read <file>|clear]       Manage execution logs
+  status                              Show module & Bridge APK status
+  install-bridge                      Install bundled Bridge APK
+  grant-bridge                        Grant HyperOS/Android permissions to Bridge APK
+  open-bridge                         Open Bridge APK diagnostics screen
+  list-apps                           List installed Android packages
+  list-apks [dir]                     List APK files in directory
+  write-b64 <rel_path> <write|append> <b64>
+  read-b64 <rel_path>
+  run-boot                            Run all macros marked RUN_ON_BOOT=1
+EOF
+}
+
+ACTION="${1:-}"
+shift || true
+
+case "$ACTION" in
+    list)           cmd_list "$@" ;;
+    get-meta)       cmd_get_meta "$@" ;;
+    run)            cmd_run "$@" ;;
+    delete)         cmd_delete "$@" ;;
+    pin)            cmd_pin "$@" ;;
+    logs)           cmd_logs "$@" ;;
+    status)         cmd_status "$@" ;;
+    install-bridge) cmd_install_bridge "$@" ;;
+    grant-bridge)   cmd_grant_bridge "$@" ;;
+    open-bridge)    cmd_open_bridge "$@" ;;
+    list-apps)      cmd_list_apps "$@" ;;
+    list-apks)      cmd_list_apks "$@" ;;
+    write-b64)      cmd_write_b64 "$@" ;;
+    read-b64)       cmd_read_b64 "$@" ;;
+    run-boot)       cmd_run_boot "$@" ;;
+    ""|-h|--help)   cmd_usage ;;
+    *)
+        echo "ERROR: Unknown command '$ACTION'" >&2
+        cmd_usage >&2
+        exit 1
+        ;;
+esac

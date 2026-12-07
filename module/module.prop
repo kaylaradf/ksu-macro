@@ -1,0 +1,6 @@
+id=ksu_macro
+name=KSU Macro
+version=v1.0.1
+versionCode=101
+author=KSU Macro
+description=Lightweight root macro runner for KernelSU/KernelSU Next with WebUI step builder, MacroDroid .macro import, and Home Screen shortcut bridge.

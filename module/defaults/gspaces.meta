@@ -1,0 +1,7 @@
+ID=gspaces
+NAME=Reset Gspace
+EXEC_MODE=popup
+ICON=rocket
+COLOR=#3B6FD8
+STEP_COUNT=6
+RUN_ON_BOOT=0

@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>KSU Macro</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-badge" data-ic="bolt" data-sz="20"></div>
+        <div>
+          <div class="brand-title">KSU Macro</div>
+          <div class="brand-sub" id="envBadge">KernelSU Automation</div>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button class="btn btn-icon btn-ghost" id="btnRefresh" title="Sinkronkan" aria-label="Sinkronkan" data-ic="refresh" data-sz="19"></button>
+      </div>
+    </header>
+
+    <main class="container">
+      <!-- TAB 1: MACROS -->
+      <section class="tab-panel active" id="tab-macros">
+        <div class="card status-banner" id="bridgeBanner">
+          <div class="status-row">
+            <div class="status-title" id="bridgeBannerTitle">Memeriksa Bridge APK...</div>
+            <div id="bridgeBannerActions" style="display:flex;gap:6px;flex-wrap:wrap"></div>
+          </div>
+          <div class="status-pills" id="bridgePills"></div>
+        </div>
+
+        <div id="macroList"></div>
+      </section>
+
+      <!-- TAB 2: LOGS -->
+      <section class="tab-panel" id="tab-logs">
+        <div class="section-head" style="margin-top:4px">
+          <div class="section-title">Riwayat Eksekusi</div>
+          <button class="btn btn-sm btn-danger" id="btnClearLogs">
+            <span data-ic="trash" data-sz="15"></span>
+            <span>Hapus Semua</span>
+          </button>
+        </div>
+        <div id="logsList"></div>
+      </section>
+
+      <!-- TAB 3: SETTINGS -->
+      <section class="tab-panel" id="tab-settings">
+        <div class="card">
+          <div style="font-weight:600;font-size:15px;margin-bottom:12px">Tampilan Monet</div>
+          <div class="field">
+            <label>Tema</label>
+            <div class="segmented" id="themeSeg">
+              <button type="button" class="seg-btn" data-theme-val="system">Sistem</button>
+              <button type="button" class="seg-btn" data-theme-val="light">Terang</button>
+              <button type="button" class="seg-btn" data-theme-val="dark">Gelap</button>
+            </div>
+          </div>
+          <div class="field" style="margin-bottom:0">
+            <label>Palet Warna Monet</label>
+            <div class="palette-grid" id="monetPalettePicker"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div style="font-weight:600;font-size:15px;margin-bottom:8px">KSU Macro Bridge</div>
+          <p style="margin:0 0 14px;font-size:13px;color:var(--md-on-surface-variant)">
+            Bridge APK diperlukan agar macro dapat dipasang sebagai <b>Home Screen Shortcut</b>,
+            notifikasi progress background, serta pop-up log real-time. Aktifkan izin
+            <b>Superuser</b> untuk <code>KSU Macro Bridge</code> di KernelSU Manager.
+          </p>
+          <div style="display:flex;flex-wrap:wrap;gap:8px">
+            <button class="btn btn-primary btn-sm" id="btnInstallBridge">
+              <span data-ic="package" data-sz="16"></span>
+              <span>Install / Update</span>
+            </button>
+            <button class="btn btn-tonal btn-sm" id="btnGrantBridge">
+              <span data-ic="shield" data-sz="16"></span>
+              <span>Izin HyperOS</span>
+            </button>
+            <button class="btn btn-sm" id="btnOpenBridge">
+              <span data-ic="external" data-sz="16"></span>
+              <span>Buka Bridge</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div style="font-weight:600;font-size:15px;margin-bottom:12px">Pengaturan Umum</div>
+          <div class="field">
+            <label for="cfgMaxLogs">Maksimal Log Disimpan</label>
+            <input type="number" class="input" id="cfgMaxLogs" min="5" max="200" value="30" />
+          </div>
+          <div class="field">
+            <label for="cfgDefaultMode">Mode Eksekusi Shortcut Default</label>
+            <select class="select" id="cfgDefaultMode">
+              <option value="popup">Pop-up Log Real-time</option>
+              <option value="background">Background (Notifikasi Progress + Toast)</option>
+            </select>
+          </div>
+          <button class="btn btn-primary btn-block" id="btnSaveConfig">
+            <span data-ic="save" data-sz="16"></span>
+            <span>Simpan Pengaturan</span>
+          </button>
+        </div>
+
+        <div class="card">
+          <div style="font-weight:600;font-size:15px;margin-bottom:12px">Backup &amp; Import</div>
+          <div style="display:flex;flex-direction:column;gap:8px">
+            <button class="btn" id="btnExportAll">
+              <span data-ic="download" data-sz="16"></span>
+              <span>Export Semua Macro ke /Download</span>
+            </button>
+            <button class="btn" id="btnImportFile">
+              <span data-ic="upload" data-sz="16"></span>
+              <span>Import File .macro (MacroDroid) / .json</span>
+            </button>
+            <button class="btn btn-ghost" id="btnImportPaste">
+              <span data-ic="clipboard" data-sz="16"></span>
+              <span>Import via Paste JSON / .macro</span>
+            </button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- FABs (visible on Macros tab) -->
+    <div class="fab-group" id="fabGroup">
+      <button class="fab fab-secondary" id="fabImport" title="Import MacroDroid .macro">
+        <span data-ic="upload" data-sz="18"></span>
+        <span>Import</span>
+      </button>
+      <button class="fab" id="fabNew">
+        <span data-ic="plus" data-sz="20"></span>
+        <span>Macro Baru</span>
+      </button>
+    </div>
+
+    <!-- M3 Bottom Navigation Bar -->
+    <nav class="bottom-nav">
+      <button class="nav-item active" data-tab="macros">
+        <span class="nav-pill" data-ic="bolt" data-sz="20"></span>
+        <span>Macros</span>
+      </button>
+      <button class="nav-item" data-tab="logs">
+        <span class="nav-pill" data-ic="file_text" data-sz="20"></span>
+        <span>Logs</span>
+      </button>
+      <button class="nav-item" data-tab="settings">
+        <span class="nav-pill" data-ic="settings" data-sz="20"></span>
+        <span>Settings</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Hidden file input -->
+  <input type="file" id="hiddenFileInput" accept=".macro,.json,application/json,text/plain,*/*" style="display:none" />
+
+  <!-- FULLSCREEN MACRO EDITOR OVERLAY -->
+  <div class="overlay" id="editorOverlay">
+    <div class="overlay-header">
+      <button class="btn btn-icon btn-ghost" id="btnEditorClose" title="Kembali" aria-label="Kembali" data-ic="arrow_left" data-sz="20"></button>
+      <div class="overlay-title" id="editorTitle">Edit Macro</div>
+      <button class="btn btn-sm btn-ghost" id="btnPreviewScript">
+        <span data-ic="code" data-sz="16"></span>
+        <span>Script</span>
+      </button>
+      <button class="btn btn-sm btn-primary" id="btnEditorSave">
+        <span data-ic="check" data-sz="16"></span>
+        <span>Simpan</span>
+      </button>
+    </div>
+
+    <div class="overlay-body">
+      <div class="card">
+        <div style="display:flex;align-items:center;gap:14px;margin-bottom:14px">
+          <div class="macro-icon" id="edIconPreview" style="background:#3B6FD8"></div>
+          <div style="flex:1">
+            <div class="field" style="margin-bottom:0">
+              <label for="edName">Nama Macro</label>
+              <input type="text" class="input" id="edName" placeholder="Misal: Reset Gspace" />
+            </div>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="edDesc">Deskripsi (opsional)</label>
+          <input type="text" class="input" id="edDesc" placeholder="Penjelasan singkat fungsi macro..." />
+        </div>
+
+        <div class="field">
+          <label>Ikon Shortcut</label>
+          <div class="picker-grid" id="edIconPicker"></div>
+        </div>
+
+        <div class="field">
+          <label>Warna Shortcut</label>
+          <div class="picker-grid" id="edColorPicker"></div>
+        </div>
+
+        <div class="field">
+          <label>Mode Eksekusi Saat Shortcut Ditekan</label>
+          <div class="mode-grid">
+            <button type="button" class="mode-opt" id="modeOptPopup" data-mode="popup">
+              <div class="mode-opt-title"><span data-ic="window" data-sz="16"></span><span>Pop-up Log</span></div>
+              <div class="mode-opt-desc">Dialog terminal real-time di atas layar utama</div>
+            </button>
+            <button type="button" class="mode-opt" id="modeOptBg" data-mode="background">
+              <div class="mode-opt-title"><span data-ic="bell" data-sz="16"></span><span>Background</span></div>
+              <div class="mode-opt-desc">Jalan diam-diam dengan notifikasi progress + toast</div>
+            </button>
+          </div>
+        </div>
+
+        <div class="toggle-row">
+          <div>
+            <div class="toggle-title">Stop jika ada step gagal</div>
+            <div class="toggle-sub">Hentikan rangkaian kecuali step ditandai abaikan error</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="edStopOnError" checked />
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="toggle-row" style="margin-bottom:0">
+          <div>
+            <div class="toggle-title">Jalankan otomatis saat boot</div>
+            <div class="toggle-sub">Dieksekusi oleh service.sh setelah Android selesai boot</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="edRunOnBoot" />
+            <span class="slider"></span>
+          </label>
+        </div>
+      </div>
+
+      <div class="section-head">
+        <div class="section-title" id="edStepCountTitle">Daftar Step (0)</div>
+        <button class="btn btn-sm btn-tonal" id="btnAddStep">
+          <span data-ic="plus" data-sz="16"></span>
+          <span>Tambah Step</span>
+        </button>
+      </div>
+
+      <div id="edStepList"></div>
+
+      <div style="height:28px"></div>
+    </div>
+  </div>
+
+  <!-- BOTTOM SHEET: PRESET PICKER -->
+  <div class="sheet-backdrop" id="presetSheet">
+    <div class="sheet">
+      <div class="sheet-handle"></div>
+      <div class="sheet-head">
+        <div class="sheet-title">Pilih Jenis Step</div>
+        <button class="btn btn-icon btn-ghost" data-close="presetSheet" aria-label="Tutup" data-ic="close" data-sz="19"></button>
+      </div>
+      <div class="sheet-body">
+        <div class="preset-grid" id="presetGrid"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- BOTTOM SHEET: STEP EDITOR -->
+  <div class="sheet-backdrop" id="stepSheet">
+    <div class="sheet">
+      <div class="sheet-handle"></div>
+      <div class="sheet-head">
+        <div class="sheet-title" id="stepSheetTitle">Edit Step</div>
+        <button class="btn btn-icon btn-ghost" data-close="stepSheet" aria-label="Tutup" data-ic="close" data-sz="19"></button>
+      </div>
+      <div class="sheet-body" id="stepSheetBody"></div>
+      <div class="sheet-foot">
+        <button class="btn btn-ghost" data-close="stepSheet">Batal</button>
+        <button class="btn btn-primary" id="btnSaveStep">Simpan Step</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- BOTTOM SHEET: APP / APK PICKER -->
+  <div class="sheet-backdrop" id="pickerSheet">
+    <div class="sheet">
+      <div class="sheet-handle"></div>
+      <div class="sheet-head">
+        <div class="sheet-title" id="pickerTitle">Pilih Aplikasi</div>
+        <button class="btn btn-icon btn-ghost" data-close="pickerSheet" aria-label="Tutup" data-ic="close" data-sz="19"></button>
+      </div>
+      <div class="sheet-body">
+        <input type="search" class="input" id="pickerSearch" placeholder="Cari nama paket atau file..." />
+        <div class="picker-list" id="pickerList"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- BOTTOM SHEET: LIVE RUN / LOG / SCRIPT PREVIEW -->
+  <div class="sheet-backdrop" id="consoleSheet">
+    <div class="sheet">
+      <div class="sheet-handle"></div>
+      <div class="sheet-head">
+        <div class="sheet-title" id="consoleTitle">Output</div>
+        <button class="btn btn-icon btn-ghost" data-close="consoleSheet" aria-label="Tutup" data-ic="close" data-sz="19"></button>
+      </div>
+      <div class="sheet-body">
+        <div id="consoleMeta" style="margin-bottom:10px;display:flex;gap:6px;flex-wrap:wrap"></div>
+        <div class="terminal" id="consoleOutput"></div>
+      </div>
+      <div class="sheet-foot">
+        <button class="btn btn-sm btn-tonal" id="btnCopyConsole">
+          <span data-ic="copy" data-sz="15"></span>
+          <span>Copy</span>
+        </button>
+        <button class="btn btn-sm btn-primary" data-close="consoleSheet">Tutup</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- BOTTOM SHEET: PASTE IMPORT -->
+  <div class="sheet-backdrop" id="pasteSheet">
+    <div class="sheet">
+      <div class="sheet-handle"></div>
+      <div class="sheet-head">
+        <div class="sheet-title">Import JSON / MacroDroid .macro</div>
+        <button class="btn btn-icon btn-ghost" data-close="pasteSheet" aria-label="Tutup" data-ic="close" data-sz="19"></button>
+      </div>
+      <div class="sheet-body">
+        <p style="margin:0 0 8px;font-size:12.5px;color:var(--md-on-surface-variant)">
+          Tempel isi file <code>.macro</code> dari MacroDroid atau JSON export dari KSU Macro:
+        </p>
+        <textarea class="textarea" id="pasteInput" style="min-height:180px" placeholder='{"macro": {...}}'></textarea>
+      </div>
+      <div class="sheet-foot">
+        <button class="btn btn-ghost" data-close="pasteSheet">Batal</button>
+        <button class="btn btn-primary" id="btnConfirmPaste">Import</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="web-toast" id="webToast"></div>
+
+  <script src="./icons.js"></script>
+  <script src="./presets.js"></script>
+  <script src="./compiler.js"></script>
+  <script src="./ksu.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

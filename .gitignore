@@ -1,0 +1,20 @@
+# Gradle & Kotlin build artifacts
+bridge-app/.gradle/
+bridge-app/.kotlin/
+bridge-app/build/
+bridge-app/app/build/
+bridge-app/local.properties
+
+# Local signing keystore (generated automatically by build.sh)
+bridge-app/*.jks
+bridge-app/*.keystore
+
+# Compiled outputs (rebuilt via ./build.sh)
+dist/
+module/apk/*.apk
+
+# OS / Editor / Python
+.DS_Store
+__pycache__/
+*.pyc
+.idea/

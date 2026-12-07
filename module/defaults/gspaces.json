@@ -1,0 +1,88 @@
+{
+  "id": "gspaces",
+  "name": "Reset Gspace",
+  "description": "Force stop, clear data, uninstall, reinstall Gspace APK, and grant HyperOS permissions",
+  "icon": "rocket",
+  "color": "#3B6FD8",
+  "exec_mode": "popup",
+  "stop_on_error": true,
+  "run_on_boot": false,
+  "steps": [
+    {
+      "id": "s1",
+      "type": "force_stop",
+      "label": "Force Stop com.gspace.android",
+      "enabled": true,
+      "continue_on_error": true,
+      "params": {
+        "package": "com.gspace.android"
+      }
+    },
+    {
+      "id": "s2",
+      "type": "clear_data",
+      "label": "Clear Data com.gspace.android",
+      "enabled": true,
+      "continue_on_error": true,
+      "params": {
+        "package": "com.gspace.android"
+      }
+    },
+    {
+      "id": "s3",
+      "type": "uninstall_app",
+      "label": "Uninstall com.gspace.android",
+      "enabled": true,
+      "continue_on_error": true,
+      "params": {
+        "package": "com.gspace.android",
+        "keep_data": false
+      }
+    },
+    {
+      "id": "s4",
+      "type": "install_apk",
+      "label": "Install gspace.apk",
+      "enabled": true,
+      "continue_on_error": false,
+      "params": {
+        "apk_path": "/storage/emulated/0/Download/gspace.apk",
+        "replace": true,
+        "grant_permissions": false,
+        "allow_downgrade": false
+      }
+    },
+    {
+      "id": "s5",
+      "type": "appops",
+      "label": "AppOps com.gspace.android (1)",
+      "enabled": true,
+      "continue_on_error": false,
+      "params": {
+        "package": "com.gspace.android",
+        "mode": "allow",
+        "ops": [
+          "REQUEST_INSTALL_PACKAGES"
+        ]
+      }
+    },
+    {
+      "id": "s6",
+      "type": "appops",
+      "label": "AppOps com.gspace.android (5)",
+      "enabled": true,
+      "continue_on_error": false,
+      "params": {
+        "package": "com.gspace.android",
+        "mode": "allow",
+        "ops": [
+          "10022",
+          "GET_INSTALLED_APPS",
+          "QUERY_ALL_PACKAGES",
+          "SYSTEM_ALERT_WINDOW",
+          "10021"
+        ]
+      }
+    }
+  ]
+}
